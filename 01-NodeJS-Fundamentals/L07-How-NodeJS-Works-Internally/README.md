@@ -1,391 +1,797 @@
-# Lesson 02 — How Node.js Works Internally
+# Node.js Internals — Essential Concepts for Backend Developers
 
-## Why Am I Learning This?
+## What I Am Going to Learn
 
-In the previous lesson, I learned what Node.js is and why developers use it to build backend applications.
+Node.js is widely used for building backend applications, APIs, and real-time services.
 
-But I still have an important question: **how does Node.js actually run my JavaScript and handle work in the background?**
+But to build efficient backend applications, I need to understand what happens internally when Node.js executes JavaScript and handles multiple incoming requests.
 
-For example, imagine I am building a school management application. A student requests their attendance record, and my backend needs to fetch it from a database.
+I don't need to understand every internal implementation detail. I need to understand the concepts that directly affect my backend development.
 
-While the database is processing that request, other students might be logging in, teachers might be checking attendance, and administrators might be updating student details.
+In this guide, I will learn:
 
-If my server had to stop everything and wait for every operation to finish, handling multiple requests efficiently would become difficult.
-
-Node.js has a way to manage this kind of work. To understand it properly, I need to look beyond the JavaScript code I write and understand what happens inside the runtime.
-
-That is what I am going to learn in this lesson.
-
-## What Am I Going to Learn?
-
-I will follow this progression so that every concept builds on the previous one.
-
-1. **The problem Node.js solves:** Why a backend needs to handle multiple operations without unnecessarily waiting.
-2. **The big picture:** What components make up the Node.js runtime and how they fit together.
-3. **V8 and JavaScript execution:** How my JavaScript code actually runs.
-4. **Node.js APIs:** How JavaScript gets access to files, networking, and other capabilities outside the core language.
-5. **libuv and asynchronous operations:** How Node.js coordinates asynchronous work and why not every operation needs a separate JavaScript thread.
-6. **The event loop:** How completed operations lead to callbacks being executed.
-7. **The complete flow:** What happens when I read a file using Node.js.
-8. **Threads and performance:** What people mean when they say Node.js is single-threaded, and why synchronous CPU-heavy code can block a server.
-
-By the end, I want to be able to explain how Node.js works in my own words instead of just memorizing terms such as V8, libuv, and event loop.
+1. How Node.js works internally.
+2. V8, Libuv, and the Node.js architecture.
+3. How Node.js executes JavaScript.
+4. The Event Loop and its important phases.
+5. How asynchronous operations work.
+6. The difference between the Event Loop and Thread Pool.
+7. Promise microtasks and `process.nextTick()`.
+8. Blocking vs non-blocking operations.
+9. How Node.js handles multiple requests.
+10. What these concepts mean for building backend applications.
 
 ---
 
-## 1. First, Understand the Problem
+# 1. What Exactly Is Node.js?
 
-Before learning the internal components, I want to understand why Node.js needs them.
+Node.js is a JavaScript runtime environment that allows JavaScript to execute outside the browser.
 
-Imagine a restaurant with one waiter serving several tables.
+Normally, JavaScript runs inside a browser using an environment provided by the browser.
 
-If the waiter takes an order and then stands in the kitchen waiting for that food to finish cooking, every other customer has to wait too.
+Node.js provides a different runtime environment that allows JavaScript to perform backend operations such as:
 
-A better approach is for the waiter to pass the order to the kitchen, continue serving other tables, and return when the food is ready.
+- Creating HTTP servers.
+- Handling API requests.
+- Reading and writing files.
+- Connecting to databases.
+- Communicating over networks.
+- Performing asynchronous operations.
 
-A backend faces a similar problem.
+**Important:** Node.js is not a programming language or a framework. It is a JavaScript runtime.
 
-When my application requests information from a database or reads a file, that operation can take time. The application should not have to block its JavaScript thread while waiting for every I/O operation to complete.
+For example, Express.js is a framework that runs on top of Node.js.
 
-This is where Node.js's asynchronous capabilities become useful.
+---
+
+# 2. Node.js Architecture
+
+To understand Node.js, I need to know its three most important components.
+
+## A. V8 JavaScript Engine
+
+V8 is the JavaScript engine used by Node.js.
+
+Its primary responsibility is to execute JavaScript.
+
+V8 handles:
+
+- Parsing JavaScript code.
+- Compiling and executing JavaScript.
+- Managing memory.
+- Garbage collection.
+- Executing functions through the call stack.
+
+Example:
+
+```javascript
+const a = 10;
+const b = 20;
+
+console.log(a + b);
+```
+
+V8 executes this JavaScript code.
+
+**Remember: V8 = JavaScript execution.**
+
+## B. Libuv
+
+Libuv is a C library used by Node.js to provide important asynchronous runtime functionality.
+
+It provides:
+
+- Event Loop.
+- Thread Pool.
+- Asynchronous I/O support.
+- Timer handling.
+- Operating-system integration.
+
+For example, when Node.js performs certain file-system operations, Libuv can use its thread pool to avoid blocking the main JavaScript thread.
+
+**Remember: Libuv = Event Loop + Thread Pool + Asynchronous Runtime Support.**
+
+## C. Node.js APIs and Native Bindings
+
+Node.js provides APIs that allow JavaScript to interact with system-level functionality.
+
+Examples:
+
+```javascript
+setTimeout();
+fs.readFile();
+http.createServer();
+crypto.pbkdf2();
+```
+
+These APIs connect JavaScript applications with the underlying Node.js runtime and operating-system functionality.
+
+Some functionality is implemented using native C/C++ code.
+
+**Remember:** Node.js APIs allow JavaScript to access capabilities beyond the JavaScript language itself.
+
+## Overall Architecture
 
 ```text
-Student A requests attendance
-              |
-              v
-        Backend starts
-        database query
-              |
-              | Waiting for result
-              |
-              +----> Handle Student B's request
-              |
-              +----> Handle Student C's request
-              |
-              v
-        Database result arrives
-              |
-              v
-        Send Student A's
-        attendance response
+          NODE.JS APPLICATION
+                   |
+                   v
+            NODE.JS APIs
+                   |
+          -------------------
+          |                 |
+          v                 v
+         V8               LIBUV
+          |                 |
+          v          ---------------
+      JavaScript     |             |
+      Execution      v             v
+                 Event Loop    Thread Pool
+                      |
+                      v
+                OS ASYNC I/O
 ```
 
-This is a simplified illustration, not a literal description of every internal step.
+This is a simplified conceptual view, not the exact internal call path of every API.
 
-The important idea is that **waiting for I/O does not necessarily mean JavaScript must stop doing all other work**.
+---
 
-Now I can ask the next question: which parts of Node.js make this possible?
+# 3. How Node.js Executes JavaScript
 
-## 2. The Big Picture — What Is Inside Node.js?
+Let's understand what happens when I execute:
 
-Node.js is more than the V8 engine. It combines a JavaScript engine with runtime APIs and native components that let JavaScript interact with the outside world.
+```bash
+node app.js
+```
 
-Here is the simplified picture:
+### Step 1: Node.js Starts
+
+The operating system starts a Node.js process.
+
+Node.js initializes its runtime components, including V8 and Libuv.
+
+### Step 2: V8 Executes JavaScript
+
+V8 starts executing my JavaScript file.
+
+Synchronous statements execute one after another.
+
+### Step 3: JavaScript Uses the Call Stack
+
+The call stack keeps track of currently executing functions.
+
+Example:
+
+```javascript
+function first() {
+    console.log("First");
+    second();
+}
+
+function second() {
+    console.log("Second");
+}
+
+first();
+```
+
+Execution:
 
 ```text
-              My JavaScript Code
-                      |
-                      v
-             +------------------+
-             |    Node.js       |
-             |                  |
-             |  +------------+  |
-             |  |     V8     |  |
-             |  | Executes JS|  |
-             |  +------------+  |
-             |                  |
-             |  Node.js APIs    |
-             |       |          |
-             |     libuv        |
-             +--------|---------+
-                      |
-                      v
-             Operating System
-                      |
-                      v
-             Files and Network
+first() enters the stack
+       |
+       v
+second() enters the stack
+       |
+       v
+second() finishes
+       |
+       v
+first() finishes
 ```
 
-This is a conceptual diagram. The actual architecture has more connections, and different operations follow different paths.
+The call stack follows LIFO:
 
-For now, I want to remember four main pieces:
+**Last In, First Out.**
 
-- **V8** executes JavaScript.
-- **Node.js APIs** provide features such as file-system and HTTP operations.
-- **libuv** provides the event loop and support for asynchronous operations.
-- **The operating system** performs or supports low-level tasks such as file access and network communication.
+### Step 4: An Asynchronous Operation Is Encountered
 
-I will understand these components one at a time, starting with the engine that executes my code.
+Consider:
 
-## 3. V8 — How My JavaScript Runs
+```javascript
+console.log("Start");
 
-Consider this code:
+setTimeout(() => {
+    console.log("Timer");
+}, 1000);
 
-```js
-const student = "Rahul";
-
-console.log(student);
+console.log("End");
 ```
 
-I write the code in JavaScript, but the computer's processor does not directly execute the source code in the form I wrote it.
-
-Node.js uses **V8**, a JavaScript engine developed by Google, to execute my JavaScript.
-
-V8 parses and executes JavaScript and uses techniques such as just-in-time compilation to improve performance.
-
-But V8 alone is not the complete Node.js runtime.
-
-For example, `const` and `function` belong to JavaScript, while `readFile()` from Node.js's file-system API is a capability provided by the runtime.
-
-That distinction matters because a JavaScript engine and a runtime solve different problems.
+Output:
 
 ```text
-JavaScript language
-        |
-        v
-       V8
-        |
-        v
- Executes my JavaScript
-
-Node.js runtime
-        |
-        +---- Uses V8
-        +---- Provides Node.js APIs
-        +---- Integrates native components
-              and operating-system facilities
+Start
+End
+Timer
 ```
 
-**My mental model:** V8 is the engine that executes my JavaScript. Node.js provides the larger environment in which that JavaScript can perform backend work.
+Node.js registers the timer and continues executing JavaScript instead of waiting.
 
-However, executing JavaScript is only one part of a backend application. I also need to read files, create servers, and communicate over networks.
+When the timer becomes eligible, its callback can execute through the Event Loop.
 
-That brings me to Node.js APIs.
+### Step 5: The Process Continues
 
-## 4. Node.js APIs — Giving JavaScript More Capabilities
+Node.js continues handling asynchronous work while active operations require the process to remain alive.
 
-Suppose my school management application stores some information in a file called `students.txt`.
+When no active work requires it to stay alive, the process can exit.
 
-I can read it using Node.js:
+---
 
-```js
-import { readFile } from "node:fs";
+# 4. Understanding the Node.js Event Loop
 
-readFile("./students.txt", "utf8", (error, data) => {
-    if (error) {
-        console.error(error.message);
-        return;
-    }
+The Event Loop is one of the most important concepts for a Node.js backend developer.
 
-    console.log(data);
+**The Event Loop coordinates when asynchronous callbacks get an opportunity to execute on the main JavaScript thread.**
+
+Imagine my backend server receives multiple requests.
+
+Some requests need database operations, file operations, or network communication.
+
+Node.js should not block the main JavaScript thread while waiting for these operations.
+
+The Event Loop helps coordinate the callbacks when asynchronous work completes.
+
+## The Important Event Loop Phases
+
+Node.js has six important phases.
+
+| Phase | Responsibility |
+|---|---|
+| Timers | Executes eligible `setTimeout()` and `setInterval()` callbacks. |
+| Pending Callbacks | Handles certain deferred system-level callbacks. |
+| Idle / Prepare | Internal Libuv operations. |
+| Poll | Handles I/O-related callbacks and retrieves I/O events. |
+| Check | Executes `setImmediate()` callbacks. |
+| Close | Handles certain close-related callbacks. |
+
+### The Event Loop Flow
+
+```text
+             EVENT LOOP
+                  |
+                  v
+              TIMERS
+                  |
+                  v
+          PENDING CALLBACKS
+                  |
+                  v
+            IDLE / PREPARE
+                  |
+                  v
+                POLL
+                  |
+                  v
+                CHECK
+                  |
+                  v
+           CLOSE CALLBACKS
+                  |
+                  v
+             REPEAT LOOP
+```
+
+The loop repeats while Node.js has work that requires it to stay alive.
+
+Not every phase must execute a callback during every iteration.
+
+## Three Important Associations
+
+For backend development, remember these:
+
+| Concept | Associated phase |
+|---|---|
+| `setTimeout()` | Timers |
+| I/O callbacks | Poll |
+| `setImmediate()` | Check |
+
+You don't need to memorize every internal detail of each phase initially.
+
+---
+
+# 5. Understanding Asynchronous Operations
+
+This is where Node.js becomes particularly useful for backend development.
+
+Consider:
+
+```javascript
+const fs = require("fs");
+
+console.log("Start");
+
+fs.readFile("data.txt", "utf8", (err, data) => {
+    console.log("File Reading Completed");
 });
+
+console.log("End");
 ```
 
-Here, `readFile()` is provided by Node.js's file-system API. It is not a core JavaScript language feature.
-
-Node.js provides APIs for working with files, paths, HTTP servers, processes, and more.
-
-These APIs connect the JavaScript I write to functionality implemented by Node.js and its underlying native components.
-
-But notice something interesting about the example: I start reading the file and provide a callback to handle the result.
-
-How does Node.js arrange for the file operation to happen without blocking my JavaScript until the read finishes?
-
-To understand that, I need to learn about libuv.
-
-## 5. libuv — Coordinating Asynchronous Work
-
-Node.js uses **libuv**, a native library that provides its event loop, cross-platform asynchronous I/O support, and a worker pool for certain operations.
-
-The worker pool is important, but I should not assume that every asynchronous operation runs on a worker thread.
-
-For example, many network operations use operating-system facilities, while certain file-system operations use libuv's worker pool.
-
-The exact mechanism depends on the operation.
-
-A simplified file-reading flow looks like this:
+Output:
 
 ```text
-My JavaScript
-     |
-     v
-Node.js file-system API
-     |
-     v
-Native implementation / libuv
-     |
-     v
-File read takes place
-     |
-     v
-Operation completes
-     |
-     v
-Callback is scheduled
-     |
-     v
-JavaScript handles the result
-```
-
-The diagram skips internal details, but it shows the relationship between my JavaScript and the work happening underneath it.
-
-I do not need to manage the worker pool manually when using the ordinary `readFile()` API. Node.js handles the underlying coordination for me.
-
-Now I understand that libuv helps coordinate asynchronous operations. But what happens when an operation completes and its callback is ready?
-
-That leads to the event loop.
-
-## 6. The Event Loop — When Does My Callback Run?
-
-I have already studied callbacks, Promises, and `async/await`. Here, I want to connect that knowledge to Node.js's internals.
-
-Consider this example:
-
-```js
-import { readFile } from "node:fs";
-
-console.log("1. Start");
-
-readFile("./students.txt", "utf8", (error, data) => {
-    if (error) {
-        console.error(error.message);
-        return;
-    }
-
-    console.log("3. File read completed");
-});
-
-console.log("2. Continue executing");
-```
-
-Assuming the program runs normally, the expected ordering is:
-
-```text
-1. Start
-2. Continue executing
-3. File read completed
+Start
+End
+File Reading Completed
 ```
 
 Why?
 
-1. JavaScript executes the first `console.log()`.
-2. Node.js starts the asynchronous file read.
-3. JavaScript continues to the next statement without waiting for the file read to finish.
-4. When the operation completes, Node.js arranges for the callback to run.
-5. The callback executes when the JavaScript thread is available to process it.
+Because Node.js does not need to wait for the file-reading operation before executing the next JavaScript statement.
 
-The event loop is part of the machinery that coordinates this asynchronous work.
-
-It does not mean that callbacks execute simultaneously with ordinary JavaScript on the same thread. JavaScript execution on the main thread still happens one piece of work at a time.
-
-I also need to remember that the event loop is not responsible for making every operation asynchronous. The API and underlying implementation determine how the work is performed.
-
-## 7. Put the Pieces Together — What Actually Happens?
-
-Now I can connect everything I have learned.
-
-Imagine a student requests an attendance record from my backend.
+### Execution Flow
 
 ```text
-Student sends HTTP request
-            |
-            v
-Node.js receives the request
-            |
-            v
-JavaScript handler executes
-            |
-            v
-Backend starts database I/O
-            |
-            v
-JavaScript can handle other
-ready work while I/O is pending
-            |
-            v
-Database response arrives
-            |
-            v
-Relevant callback or continuation
-becomes ready to execute
-            |
-            v
-JavaScript processes the result
-            |
-            v
-Backend sends HTTP response
+          fs.readFile()
+                |
+                v
+       File Operation Starts
+                |
+                v
+       JavaScript Continues
+                |
+                v
+           End Printed
+                |
+                v
+       File Operation Completes
+                |
+                v
+       Callback Becomes Ready
+                |
+                v
+          Event Loop
+                |
+                v
+       Callback Executes
 ```
 
-The real flow depends on the database driver and its implementation, but this is the mental model I want for ordinary asynchronous database access.
+The important distinction:
 
-V8 executes the JavaScript. Node.js APIs expose networking and other capabilities. Native components and the operating system handle or coordinate the underlying work. The event loop helps schedule JavaScript callbacks when they are ready.
+- The underlying operation can happen outside the main JavaScript thread.
+- Its JavaScript callback executes on the main JavaScript thread.
 
-These components work together; none of them alone explains the entire behavior.
+This is the foundation of asynchronous Node.js programming.
 
-## 8. Is Node.js Single-Threaded?
+---
 
-I often hear that Node.js is single-threaded, but that statement needs context.
+# 6. Event Loop vs Thread Pool
 
-**Ordinary JavaScript execution in Node.js normally happens on one main JavaScript thread. The complete Node.js runtime, however, can use additional threads for certain tasks.**
+These two concepts are often confused.
+
+They have different responsibilities.
+
+## Event Loop
+
+The Event Loop coordinates callback execution.
+
+It does not execute JavaScript in parallel.
+
+## Thread Pool
+
+Libuv provides a worker thread pool for certain operations.
+
+These workers allow certain tasks to happen without blocking the main JavaScript thread.
 
 For example:
 
-- V8 executes my application JavaScript on the main JavaScript thread.
-- libuv has a worker pool for certain operations.
-- V8 and other runtime components can use additional threads for internal tasks.
-- The operating system manages its own threads and I/O facilities.
+```javascript
+const fs = require("fs");
 
-This is why I should not imagine Node.js creating a new JavaScript thread for every incoming request.
-
-Instead, Node.js can manage many network connections asynchronously and execute their JavaScript handlers as work becomes ready.
-
-This works particularly well for I/O-heavy applications, such as REST APIs that spend time waiting for databases or external services.
-
-But there is an important limitation.
-
-## 9. What If My JavaScript Performs Heavy Work?
-
-Consider this example:
-
-```js
-console.log("Calculation started");
-
-let total = 0;
-
-for (let i = 0; i < 5_000_000_000; i++) {
-    total += i;
-}
-
-console.log("Calculation finished");
+fs.readFile("data.txt", "utf8", (err, data) => {
+    console.log(data);
+});
 ```
 
-This loop performs synchronous CPU work. The main JavaScript thread must keep executing the loop before it can move on to the next statement.
+For standard callback-based file-system operations, Libuv uses its thread pool for the underlying work.
 
-While the loop is running, other JavaScript callbacks generally cannot run on that same thread.
+### Which Operations Use What?
 
-In a backend server, this can delay other requests. This is called **blocking the event loop**.
-
-The example uses an enormous loop to illustrate the problem, so I should not run it expecting it to finish quickly.
-
-For CPU-heavy tasks, I might need worker threads, separate worker processes, background jobs, or another suitable architecture.
-
-This teaches me that Node.js is not automatically the best choice for every kind of computation. Its asynchronous I/O model is particularly useful for applications that spend significant time waiting for external operations.
-
-## 10. What Have I Understood?
-
-I can now explain the major pieces without treating them as unrelated definitions:
-
-| Component | What it does |
+| Operation | Mechanism |
 |---|---|
-| V8 | Executes JavaScript |
-| Node.js APIs | Expose features such as file access and HTTP servers |
-| libuv | Provides the event loop and asynchronous I/O support, including a worker pool for certain operations |
-| Operating system | Performs or supports underlying tasks such as file and network I/O |
-| Event loop | Coordinates the execution of ready asynchronous callbacks |
-| Main JavaScript thread | Executes JavaScript and can be blocked by long-running synchronous work |
+| `setTimeout()` | Node.js timer functionality |
+| `fs.readFile()` | Libuv thread pool |
+| `crypto.pbkdf2()` | Libuv thread pool |
+| `dns.lookup()` | Libuv thread pool |
+| Network I/O | Generally OS asynchronous I/O |
 
-The main thing I have learned is that Node.js does not make JavaScript itself magically multithreaded. It combines a JavaScript engine with runtime APIs, native components, and operating-system facilities to make asynchronous backend development possible.
+Not every asynchronous operation uses the thread pool.
 
-## What Comes Next?
+### Important: Worker Threads Are Different
 
-Now that I understand how Node.js works internally, I want to become more comfortable using it directly.
+Node.js also provides the `worker_threads` module.
+
+These are different from Libuv's internal thread pool.
+
+- **Libuv Thread Pool:** Handles certain native operations in the background.
+- **Worker Threads:** Allow JavaScript code to execute in separate threads.
+
+For CPU-intensive JavaScript tasks, Worker Threads can be useful.
+
+---
+
+# 7. Promise Microtasks and process.nextTick()
+
+Node.js has special queues for callbacks scheduled through:
+
+- `process.nextTick()`
+- Promises, such as `.then()` and `.catch()`.
+
+These are not separate event loop phases.
+
+Example:
+
+```javascript
+console.log("Start");
+
+process.nextTick(() => {
+    console.log("Next Tick");
+});
+
+Promise.resolve().then(() => {
+    console.log("Promise");
+});
+
+console.log("End");
+```
+
+Output in a typical CommonJS example:
+
+```text
+Start
+End
+Next Tick
+Promise
+```
+
+### Why?
+
+1. Synchronous JavaScript executes first.
+2. `Start` is printed.
+3. The callbacks are scheduled.
+4. `End` is printed.
+5. The nextTick queue is processed.
+6. Promise microtasks are processed.
+
+### What Should I Remember?
+
+| Queue | Used by |
+|---|---|
+| Next Tick Queue | `process.nextTick()` |
+| Microtask Queue | Promises and `queueMicrotask()` |
+
+In typical CommonJS execution, nextTick callbacks are processed before Promise microtasks.
+
+There are execution-context nuances, particularly with ES modules, so I should avoid assuming this ordering applies identically to every situation.
+
+**Backend takeaway:** Excessive recursive `process.nextTick()` or continuously scheduling microtasks can delay normal Event Loop work.
+
+---
+
+# 8. Blocking vs Non-Blocking Operations
+
+This is extremely important for building scalable backend applications.
+
+## Blocking Operation
+
+A blocking operation prevents the main JavaScript thread from continuing its work.
+
+Example:
+
+```javascript
+const fs = require("fs");
+
+console.log("Start");
+
+const data = fs.readFileSync("data.txt", "utf8");
+
+console.log("File Read");
+console.log("End");
+```
+
+The synchronous file-reading operation blocks JavaScript until the file is read.
+
+Output:
+
+```text
+Start
+File Read
+End
+```
+
+During this operation, the main JavaScript thread cannot process another JavaScript callback.
+
+## Non-Blocking Operation
+
+A non-blocking operation allows JavaScript to continue executing while the operation is handled asynchronously.
+
+Example:
+
+```javascript
+const fs = require("fs");
+
+console.log("Start");
+
+fs.readFile("data.txt", "utf8", (err, data) => {
+    console.log("File Read");
+});
+
+console.log("End");
+```
+
+Output:
+
+```text
+Start
+End
+File Read
+```
+
+### Comparison
+
+| Blocking | Non-Blocking |
+|---|---|
+| Holds up the main JavaScript thread. | Allows JavaScript to continue. |
+| Other callbacks must wait. | Other work can proceed. |
+| Can reduce server responsiveness. | Usually better for I/O-heavy backend workloads. |
+
+**Backend rule:** Avoid unnecessary synchronous operations in request-handling code.
+
+---
+
+# 9. How Node.js Handles Multiple Requests
+
+This is the most important practical concept for an API developer.
+
+Imagine my Express server receives three requests:
+
+```text
+Request A → Database Operation
+Request B → API Call
+Request C → Simple Calculation
+```
+
+A simplified execution flow:
+
+```text
+             NODE.JS SERVER
+                    |
+          ----------------------
+          |          |         |
+          v          v         v
+       Request A  Request B  Request C
+          |          |         |
+          v          v         v
+       DB Query   API Call   JS Code
+          |          |         |
+          |          |         v
+          |          |      Executes
+          |          |
+          v          v
+       Wait for asynchronous operations
+          |          |
+          v          v
+       Results become available
+          |          |
+          v          v
+       Callbacks / Promise continuations
+          |          |
+          v          v
+       JavaScript processes responses
+```
+
+This is a simplified conceptual illustration. Actual database drivers and network libraries have their own implementation details.
+
+### What Is Actually Happening?
+
+1. Request A arrives and starts an asynchronous database operation.
+2. JavaScript can continue handling other work.
+3. Request B starts an asynchronous API call.
+4. Request C's synchronous JavaScript executes when it gets the call stack.
+5. When asynchronous operations complete, their continuations become eligible to execute.
+6. Node.js processes those callbacks and continues handling the requests.
+
+This is why Node.js is effective for I/O-heavy applications.
+
+### Important: Node.js Is Not Automatically Multithreaded JavaScript
+
+By default, JavaScript application code executes on the main JavaScript thread.
+
+Node.js achieves concurrency by coordinating asynchronous operations.
+
+**Concurrency does not mean that all JavaScript functions execute simultaneously.**
+
+---
+
+# 10. Why Blocking Code Is Dangerous in Backend Applications
+
+Imagine my API contains this:
+
+```javascript
+app.get("/report", (req, res) => {
+    // A very CPU-intensive calculation
+    for (let i = 0; i < 10000000000; i++) {
+        // Heavy work
+    }
+
+    res.send("Report Generated");
+});
+```
+
+While this loop runs, the main JavaScript thread is occupied.
+
+What happens?
+
+- Other API callbacks must wait.
+- Other incoming requests may experience delays.
+- Response times increase.
+- The server becomes less responsive.
+
+This is called **Event Loop Blocking**.
+
+### How Should I Handle CPU-Intensive Work?
+
+For heavy JavaScript computation, consider:
+
+- Worker Threads.
+- Separate worker processes.
+- Background job systems.
+- Dedicated services for computationally expensive tasks.
+
+For ordinary I/O operations, prefer asynchronous APIs.
+
+---
+
+# 11. setTimeout() vs setImmediate()
+
+I should know the difference, but I don't need to memorize complicated execution traces.
+
+| `setTimeout()` | `setImmediate()` |
+|---|---|
+| Executes in the timers phase. | Executes in the check phase. |
+| Uses a timer threshold. | Schedules work for the check phase. |
+| Does not guarantee exact execution time. | Does not require a timer delay. |
+
+Example:
+
+```javascript
+setTimeout(() => {
+    console.log("Timeout");
+}, 0);
+
+setImmediate(() => {
+    console.log("Immediate");
+});
+```
+
+At the top level, their relative execution order is not guaranteed.
+
+Inside an I/O callback, `setImmediate()` normally executes before a zero-delay `setTimeout()` callback.
+
+For most Express API development, I won't need these functions frequently, but I should understand their behavior.
+
+---
+
+# 12. Important Backend Developer Takeaways
+
+These are the concepts I should actually carry into my backend development.
+
+| Concept | Why it matters |
+|---|---|
+| V8 | Understands how JavaScript executes. |
+| Libuv | Provides important asynchronous runtime functionality. |
+| Call Stack | Explains why synchronous code blocks other callbacks. |
+| Event Loop | Explains how asynchronous callbacks are processed. |
+| Thread Pool | Explains how certain operations run outside the main thread. |
+| Async I/O | Allows the server to handle other work while waiting for I/O. |
+| Promise Microtasks | Explains asynchronous JavaScript execution order. |
+| Blocking Code | Helps prevent slow and unresponsive APIs. |
+| Worker Threads | Useful for CPU-intensive JavaScript work. |
+| Concurrency | Explains how Node.js handles multiple ongoing requests. |
+
+## Rules I Should Follow While Building APIs
+
+1. Prefer asynchronous APIs for I/O operations.
+2. Avoid unnecessary synchronous file-system operations in request handlers.
+3. Avoid long-running CPU-intensive JavaScript on the main thread.
+4. Understand that `await` does not create a new thread.
+5. Do not assume every asynchronous operation uses Libuv's thread pool.
+6. Remember that JavaScript callbacks normally execute on the main JavaScript thread.
+7. Use Worker Threads or background processing when CPU-heavy work needs to be separated.
+
+---
+
+# 13. Final Mental Model
+
+If I remember this diagram, I should be able to connect almost everything in this guide.
+
+```text
+              NODE.JS SERVER
+                     |
+                     v
+             INCOMING REQUEST
+                     |
+                     v
+               V8 EXECUTES
+                JAVASCRIPT
+                     |
+                     v
+                 CALL STACK
+                     |
+                     v
+           ASYNCHRONOUS OPERATION?
+                /          \
+              YES           NO
+               |             |
+               v             v
+         NODE.JS API       EXECUTE
+               |          JAVASCRIPT
+               v
+         LIBUV / OS
+               |
+               v
+       OPERATION COMPLETES
+               |
+               v
+        CALLBACK BECOMES READY
+               |
+               v
+           EVENT LOOP
+               |
+               v
+        CALLBACK EXECUTES
+          ON MAIN THREAD
+               |
+               v
+         SERVER CONTINUES
+         HANDLING REQUESTS
+```
+
+The entire concept comes down to this:
+
+**V8 executes JavaScript. Libuv helps Node.js handle asynchronous operations. The Event Loop coordinates callback execution. This allows Node.js to handle many ongoing I/O operations without blocking the main JavaScript thread.**
+
+---
+
+# 14. Self-Assessment
+
+I should be able to answer these questions after studying this README.
+
+1. What is Node.js, and how is it different from JavaScript?
+2. What are V8 and Libuv responsible for?
+3. What is the Call Stack?
+4. What is the Event Loop?
+5. What are the six Event Loop phases?
+6. What is the difference between the Event Loop and Thread Pool?
+7. Does every asynchronous operation use the Thread Pool?
+8. What is the difference between blocking and non-blocking operations?
+9. How does Node.js handle multiple incoming requests?
+10. Why can CPU-intensive JavaScript make an API slow?
+11. What is the difference between concurrency and parallelism?
+12. What are Worker Threads used for?
+
+## My Learning Goal
+
+I don't need to become an expert in Libuv's C implementation or memorize every internal Event Loop detail.
+
+I need enough understanding to:
+
+- Write efficient Express APIs.
+- Understand asynchronous database operations.
+- Debug slow or blocked requests.
+- Understand Promise and `async/await` execution.
+- Know when to use Worker Threads.
+- Build backend applications that remain responsive under concurrent workloads.
+
+**If I can explain the concepts in this README in my own words, I have learned the Node.js internals that form the foundation of backend development.**

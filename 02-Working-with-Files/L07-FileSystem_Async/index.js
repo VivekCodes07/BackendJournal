@@ -24,30 +24,29 @@
 import fs from "node:fs";
 
 fs.readFile("user.txt", "utf8", (err, username) => {
+  if (err) {
+    console.log(err);
+    return;
+  }
+
+  const message = `Hello ${username}`;
+
+  fs.writeFile("greeting.txt", message, (err) => {
     if (err) {
-        console.log(err);
-        return;
+      console.log(err);
+      return;
     }
 
-    const message = `Hello ${username}`;
+    fs.readFile("greeting.txt", "utf8", (err, data) => {
+      if (err) {
+        console.log(err);
+        return;
+      }
 
-    fs.writeFile("greeting.txt", message, (err) => {
-        if (err) {
-            console.log(err);
-            return;
-        }
-
-        fs.readFile("greeting.txt", "utf8", (err, data) => {
-            if (err) {
-                console.log(err);
-                return;
-            }
-
-            console.log(data);
-        });
+      console.log(data);
     });
+  });
 });
-
 
 /*
     PHASE 2: PROMISE + .then()
@@ -80,22 +79,21 @@ fs.readFile("user.txt", "utf8", (err, username) => {
 import fsPromises from "node:fs/promises";
 
 fsPromises
-    .readFile("user.txt", "utf8")
-    .then((username) => {
-        const message = `Hello ${username}`;
+  .readFile("user.txt", "utf8")
+  .then((username) => {
+    const message = `Hello ${username}`;
 
-        return fsPromises.writeFile("greeting.txt", message);
-    })
-    .then(() => {
-        return fsPromises.readFile("greeting.txt", "utf8");
-    })
-    .then((data) => {
-        console.log(data);
-    })
-    .catch((err) => {
-        console.log(err);
-    });
-
+    return fsPromises.writeFile("greeting.txt", message);
+  })
+  .then(() => {
+    return fsPromises.readFile("greeting.txt", "utf8");
+  })
+  .then((data) => {
+    console.log(data);
+  })
+  .catch((err) => {
+    console.log(err);
+  });
 
 /*
     WHY AM I USING return INSIDE .then()?
@@ -114,7 +112,6 @@ fsPromises
         ↓
     next .then() waits for it
 */
-
 
 /*
     PHASE 3: ASYNC / AWAIT
@@ -141,33 +138,22 @@ fsPromises
 */
 
 async function createGreeting() {
-    try {
-        const username = await fsPromises.readFile(
-            "user.txt",
-            "utf8"
-        );
+  try {
+    const username = await fsPromises.readFile("user.txt", "utf8");
 
-        const message = `Hello ${username}`;
+    const message = `Hello ${username}`;
 
-        await fsPromises.writeFile(
-            "greeting.txt",
-            message
-        );
+    await fsPromises.writeFile("greeting.txt", message);
 
-        const data = await fsPromises.readFile(
-            "greeting.txt",
-            "utf8"
-        );
+    const data = await fsPromises.readFile("greeting.txt", "utf8");
 
-        console.log(data);
-
-    } catch (err) {
-        console.log(err);
-    }
+    console.log(data);
+  } catch (err) {
+    console.log(err);
+  }
 }
 
 createGreeting();
-
 
 /*
     CREATING vs CONSUMING A PROMISE
@@ -211,7 +197,6 @@ createGreeting();
         ↓
     .then() / .catch() / await
 */
-
 
 /*
     FINAL UNDERSTANDING
