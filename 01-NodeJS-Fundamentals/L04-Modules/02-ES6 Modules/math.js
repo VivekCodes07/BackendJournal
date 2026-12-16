@@ -65,3 +65,18 @@ function divide(a, b) {
 */
 
 export default divide;
+
+/*
+    Key Rule on Default Exports:
+
+    A single file (module) can have at most ONE default export.
+    Trying to declare a second `export default` in this same file
+    will throw a SyntaxError.
+
+    If I ever want to export multiple functions without using
+    separate named exports, I have two choices:
+    1. Keep using named exports alongside the one default export (like above).
+    2. Group multiple functions inside a single object and export
+       that object as the one default export:
+       export default { add, subtract, multiply, divide };
+*/

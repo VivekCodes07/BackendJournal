@@ -40,3 +40,17 @@ console.log("Subtraction:", subtract(10, 5));
 console.log("Multiplication:", multiply(10, 5));
 
 console.log("Division:", divide(10, 5));
+
+/*
+    Key Rule on Importing Default & Named Exports:
+
+    Because a module can only have ONE default export, JavaScript
+    always knows what `import divide from "./math.js"` refers to—no
+    curly braces or exact name matching needed.
+
+    Shortcut: I can also combine both import statements into a single line:
+    import divide, { add, subtract, multiply } from "./math.js";
+
+    Note: The default import must always come first before the `{ }`
+    named imports when combining them on one line.
+*/
